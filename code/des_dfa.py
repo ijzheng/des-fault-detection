@@ -1,18 +1,17 @@
 # Differential Fault Analysis of DES (see ../reports/).
-# From 32 faulty ciphertexts in chiffre.txt (single-bit fault in R15),
-# recover the last-round subkey K16, then the full DES key K.
+#
+# From one correct ciphertext and 32 faulty ciphertexts (single-bit
+# fault injected into R15 in the 15th round, listed in chiffre.txt),
+# recover the last-round subkey K16, then the full 64-bit DES key K.
+#
 # Run from this directory:  python3 des_dfa.py
-
-LFC16=[]
-fichier = open("chiffre.txt", "r")
-for ligne in fichier:
-    l=ligne.strip()
-    l=l.replace(" ","")
-    LFC16.append(l)
-fichier.close()
-#LFC16
+# All output is produced by main() at the bottom of this file.
 
 from collections import Counter
+
+PLAINTEXT = "2319c7614c23c838"          # message clair
+CIPHERTEXT = "7669ae88f4184d48"         # message chiffré (correct)
+FAULTY_FILE = "chiffre.txt"             # 32 faulty ciphertexts, hex
 
 IPtable = (58, 50, 42, 34, 26, 18, 10, 2,
            60, 52, 44, 36, 28, 20, 12, 4,
@@ -89,8 +88,6 @@ sBox[7] = (13,  2,  8,  4,  6, 15, 11,  1, 10,  9,  3, 14,  5,  0, 12,  7,
             2,  1, 14,  7,  4, 10,  8, 13, 15, 12,  9,  0,  3,  5,  6, 11)
 
 
-Cjuste="7669ae88f4184d48"
-#chiffre juste
 
 def convert(character):
     return bin(int(character,16))
@@ -128,71 +125,6 @@ def S_i(L,i): #6 bits to 4 bits
     number=regularise(4,n)
     return ltb(number)
 
-cjuste=regularise(64,convert(Cjuste))
-cjuste
-
-LFC2=[]
-for item in LFC16:
-    item=convert(item)
-    LFC2.append(regularise(64,item))
-#LFC16 to binary
-#list of fault chiffrement in binary
-
-L16R16=permutation(cjuste,IPtable) #L16+R16
-#permutation initiale de chiffrement juste=L16+R16
-L16R16
-
-#L16
-L16=L16R16[:32]
-L16
-
-#R16
-R16=L16R16[32:]
-R16
-
-R15=R16
-
-inv=[]
-for item in LFC2:
-    inv.append(permutation(item,IPtable))
-gauche=[]
-droite=[]
-for item in inv:
-    gauche.append(item[:32]) #L16' of each faute message
-    droite.append(item[32:]) #R16' of each faute message
-#inverse the list of faute message for obtaining L16+R16 for every faute message
-
-faute=[]
-for item in droite:
-    faute.append(xor(item,R15))
-#the faute(32bits) adding to each R15
-#faute
-
-A=[]
-for item in gauche:
-    A.append(xor(item,L16))
-#L16+L16'
-
-Ainv=[]
-for item in A:
-    Ainv.append(permutation(item,Pinvtable))
-#P^-1(L16+L16')
-
-EC=[]
-for item in faute:
-    EC.append(permutation(item,E_box))
-#List Expansion of C
-
-#Expansion of R15
-ER15=permutation(R15,E_box)
-
-def IN_OUT(k):
-    L=[]
-    for i in range(32):
-        if Ainv[i][k*4:k*4+4]!='0000':
-            L.append((Ainv[i][k*4:k*4+4],(EC[i][k*6:k*6+6])))
-    return L
-
 def possibility(char):
     RE6=[regularise(6,bin(i)) for i in range(2**6)]
     L=[]
@@ -202,30 +134,6 @@ def possibility(char):
                 if xor(i,j)==char:
                     L.append((i,j))
     return L
-
-def table(k):
-    L=[]
-    liste=IN_OUT(k)
-    for item in liste:
-        bit4=item[0]
-        bit6=item[1]
-        l=possibility(bit6)
-        for couple in l:
-            if xor(S_i(couple[0],k),S_i(couple[1],k))==bit4:
-                L.append(int(couple[0],2))
-                L.append(int(couple[1],2))
-    return L
-
-L=[]
-for i in range(0,8):
-    Liste=table(i)
-    L.append(max(Liste,key=Liste.count))
-char=""
-for i in L:
-    b=bin(i)
-    char+=regularise(6,b)
-K16=hex(int(xor(char,ER15),2))[2:] #K16
-K16
 
 PC1table =      (57, 49, 41, 33, 25, 17,  9,
                  1, 58, 50, 42, 34, 26, 18,
@@ -413,11 +321,6 @@ IP_1=[
 
 
 
-position=[]
-for i in range(1,57):
-    if i not in PC2table:
-        position.append(i)
-position
 
 def DES_enc(P,Key):
         Pn = divide(P)
@@ -436,85 +339,150 @@ def DES_enc(P,Key):
         result = translation(result,IP_1)               #IP_1 置换
         return result
 
-n=convert(K16)
-k16=regularise(48,n)
-k16
 
-def PC2_inverse(K): #48 to 56 bits
-    l="0"+K
-    F=""
-    for item in PC2_inv:
-        if item!=0:
-            F+=l[item]
-        else:
-            F+="0"
-    return F
+# ----------------------------------------------------------------------
+# Attack, step 1: recover the last-round subkey K16
+# ----------------------------------------------------------------------
 
-def replace(K,bit):#replace bit in position to each possibility, 56 bits
-    position=[9, 18, 22, 25, 35, 38, 43, 54]
-    l1=list(K)
+def load_faulty_ciphertexts(path=FAULTY_FILE):
+    """Read the faulty ciphertexts (hex, spaces ignored) from a file."""
+    with open(path) as fichier:
+        return [ligne.strip().replace(" ", "") for ligne in fichier if ligne.strip()]
+
+
+def fault_differences(correct_hex, faulty_hex_list):
+    """Return (E(R15), deltas, expanded_faults).
+
+    Applying IP to a ciphertext gives L16 || R16 with R16 = R15, so the
+    fault injected into R15 is c = R16' xor R16. For each faulty
+    ciphertext we keep Delta = P^-1(L16 xor L16') and E(c).
+    """
+    l16_r16 = permutation(regularise(64, convert(correct_hex)), IPtable)
+    l16, r15 = l16_r16[:32], l16_r16[32:]       # R16 = R15
+
+    deltas, expanded_faults = [], []
+    for faulty_hex in faulty_hex_list:
+        faulty_bin = regularise(64, convert(faulty_hex))
+        l16_faulty, r16_faulty = permutation(faulty_bin, IPtable)[:32], \
+            permutation(faulty_bin, IPtable)[32:]
+        fault = xor(r16_faulty, r15)            # c, the injected fault
+        deltas.append(permutation(xor(l16_faulty, l16), Pinvtable))
+        expanded_faults.append(permutation(fault, E_box))
+
+    return permutation(r15, E_box), deltas, expanded_faults
+
+
+def block_pairs(block, deltas, expanded_faults):
+    """(Delta_i, E(c)_i) pairs for one S-box block, keeping Delta_i != 0."""
+    pairs = []
+    for delta, expanded in zip(deltas, expanded_faults):
+        delta_i = delta[block * 4:block * 4 + 4]
+        if delta_i != "0000":
+            pairs.append((delta_i, expanded[block * 6:block * 6 + 6]))
+    return pairs
+
+
+def candidate_inputs(block, deltas, expanded_faults):
+    """All B compatible with every observed pair of this block.
+
+    B must satisfy B xor B' = E(c)_i and S_i(B) xor S_i(B') = Delta_i
+    for some B'; the correct B = (E(R15) xor K16)_i is the most
+    frequent candidate over the 32 faulty ciphertexts.
+    """
+    candidates = []
+    for delta_i, expanded_i in block_pairs(block, deltas, expanded_faults):
+        for b, b_faulty in possibility(expanded_i):
+            if xor(S_i(b, block), S_i(b_faulty, block)) == delta_i:
+                candidates.append(int(b, 2))
+    return candidates
+
+
+def recover_subkey(correct_hex=CIPHERTEXT, faulty_hex_list=None):
+    """Recover K16 (48 bits, hex) from the faulty ciphertexts."""
+    if faulty_hex_list is None:
+        faulty_hex_list = load_faulty_ciphertexts()
+    e_r15, deltas, expanded_faults = fault_differences(correct_hex, faulty_hex_list)
+
+    blocks = []
+    for block in range(8):
+        candidates = candidate_inputs(block, deltas, expanded_faults)
+        best = max(candidates, key=candidates.count)
+        blocks.append(regularise(6, bin(best)))
+
+    # Concatenated blocks give E(R15) xor K16; XOR with E(R15) -> K16.
+    return hex(int(xor("".join(blocks), e_r15), 2))[2:].zfill(12)
+
+
+# ----------------------------------------------------------------------
+# Attack, step 2: from K16 back to the full key K
+# ----------------------------------------------------------------------
+
+def PC2_inverse(K):
+    """48 to 56 bits: undo PC2, filling the 8 dropped positions with 0."""
+    l = "0" + K
+    return "".join(l[item] if item != 0 else "0" for item in PC2_inv)
+
+
+def replace(K, bit):
+    """Replace the 8 unknown positions of a 56-bit string by `bit`."""
+    position = [9, 18, 22, 25, 35, 38, 43, 54]
+    l1 = list(K)
     for i in range(8):
-        p=position[i]
-        l1[p-1]=bit[i]
+        l1[position[i] - 1] = bit[i]
     return ltb(l1)
 
+
 def PC1_inverse(K):
-    l="0"+K
-    F=""
-    for item in PC1_inv:
-        if item !=0:
-            F+=l[item]
-        else:
-            F+="0"
-    return F
-
-RE8=[regularise(8,bin(i)) for i in range(2**8)]
-
-#K16 to K
-k_init=PC2_inverse(k16) #inv2^-1 de k16: 48 to 56 bits (k)
-#k_init: 56 bits avec les 8 bits remplis par 0
-liste_ktest=[]
-for item in RE8:
-    k_possible=replace(k_init,item) #replace les 8 bits par toutes les possibilités
-    kinv1=PC1_inverse(k_possible) #inv1^-1 de k: K (64bits)
-    l=regularise(16,hex(int(kinv1,2)))
-    liste_ktest.append(l)
-#liste_ktest #liste de k possibiles
-
-m ="2319c7614c23c838"    #message clair
-C ="7669ae88f4184d48"   #message chiffré
-
-for Key in liste_ktest:
-    M = DES_enc(m,Key)
-    s = ''.join(hex(int(M[i:i+4],2))[-1]for i in range(0,64,4))
-    if s==C:
-        key_final=Key
-        print(key_final)
-        break
-
-key_final_bin=regularise(64,convert(key_final))
-key_final_bin
-
-l=""
-for i in range(8):
-    bloc=list(key_final_bin[i*8:i*8+8])
-    cpt=0
-    for i in bloc:
-        if i=="1":
-            cpt+=1
-        if cpt%2==0:
-            bloc[-1]=1
-    l+=ltb(bloc)
-
-print(l)
-hex(int(l,2))[2:]
+    """56 to 64 bits: undo PC1, parity positions filled with 0 for now."""
+    l = "0" + K
+    return "".join(l[item] if item != 0 else "0" for item in PC1_inv)
 
 
-print("K16 =",K16)
-print("K (before parity) =",key_final)
-_b=bin(int(key_final,16))[2:].zfill(64); _out=""
-for _i in range(8):
-    _bloc=list(_b[_i*8:_i*8+8])
-    _bloc[7]="1" if sum(int(_x) for _x in _bloc[:7])%2==0 else "0"
-    _out+="".join(_bloc)
-print("K (with parity)   =",format(int(_out,2),"016x"))
+def key_candidates(k16_hex):
+    """The 2^8 candidate keys (hex) compatible with the subkey K16.
+
+    The halves of K16 have made a full 28-position rotation in the key
+    schedule, so K = PC1^-1(PC2^-1(K16)) up to the 8 bits dropped by PC2.
+    """
+    k16 = regularise(48, convert(k16_hex))
+    k_init = PC2_inverse(k16)                   # 56 bits, 8 zeros to fill
+    candidates = []
+    for item in (regularise(8, bin(i)) for i in range(2 ** 8)):
+        k_possible = replace(k_init, item)
+        candidates.append(regularise(16, hex(int(PC1_inverse(k_possible), 2))))
+    return candidates
+
+
+def recover_key(k16_hex, plaintext=PLAINTEXT, ciphertext=CIPHERTEXT):
+    """Test the 256 candidates against the known plaintext/ciphertext."""
+    for key in key_candidates(k16_hex):
+        encrypted = DES_enc(plaintext, key)
+        if "".join(hex(int(encrypted[i:i + 4], 2))[-1]
+                   for i in range(0, 64, 4)) == ciphertext:
+            return key
+    return None
+
+
+def add_parity(key_hex):
+    """Restore the odd-parity bit (8th bit) of each byte of the key."""
+    bits = regularise(64, convert(key_hex))
+    out = ""
+    for i in range(8):
+        bloc = list(bits[i * 8:i * 8 + 8])
+        bloc[7] = "1" if sum(int(x) for x in bloc[:7]) % 2 == 0 else "0"
+        out += ltb(bloc)
+    return format(int(out, 2), "016x")
+
+
+# ----------------------------------------------------------------------
+
+def main():
+    k16 = recover_subkey()
+    key = recover_key(k16)
+    print("K16 =", k16)
+    print("K (before parity) =", key)
+    print("K (with parity)   =", add_parity(key))
+
+
+if __name__ == "__main__":
+    main()
