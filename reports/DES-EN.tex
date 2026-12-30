@@ -1,0 +1,413 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{hyperref}
+\title{Secure Computation Project:\\Differential Fault Analysis of DES}
+\author{Yijie Zheng\\M1 MINT, Universit\'e Paris-Saclay}
+\date{March 2022}
+\begin{document}
+\maketitle
+
+\noindent\textit{English translation of the original French report; the French
+original is appended after this translation. Figure captions are translated;
+the code shown in the original screenshots is available in the
+\texttt{code/} directory of the repository.}
+
+\section*{Notation}
+\begin{itemize}
+\item $IP$: initial permutation, 64 bits to 64 bits.
+\item $S$: substitution, 48 bits to 32 bits, defined by the S-boxes.
+\item $P$: permutation, 32 bits to 32 bits, defined by the P-box.
+\item $E$: expansion, 32 bits to 48 bits.
+\item $K$: the key used in DES encryption, 64 bits.
+\item $K_{16}$: the subkey of $K$ used in the 16th round, 48 bits.
+\item $\oplus$: the XOR operation.
+\item $\parallel$: concatenation of two blocks of bits.
+\item $L_{15}$ (resp.\ $R_{15}$): the left (resp.\ right) half of the 15th
+round in the Feistel scheme, 32 bits.
+\item $L_{16}$ (resp.\ $R_{16}$): the left (resp.\ right) half of the 16th
+round in the Feistel scheme, 32 bits.
+\item Correct ciphertext $:= IP^{-1}(L_{16}\parallel R_{16})
+\iff L_{16}\parallel R_{16} = IP(\text{correct ciphertext})$.
+\item Faulty ciphertext $:= IP^{-1}(L'_{16}\parallel R'_{16})
+\iff L'_{16}\parallel R'_{16} = IP(\text{faulty ciphertext})$.
+\end{itemize}
+
+\section*{Question 1: The principle of a fault attack against DES}
+We assume that the attacker is able to inject a fault into the output value
+$R_{15}$ of the 15th round. That is, one obtains a new
+$R'_{15} = R_{15} \oplus c$, where $c$ denotes a fault injection.
+
+\begin{center}\textit{[Figure 1: Feistel scheme. -- Wikipedia]}\end{center}
+
+From the Feistel scheme,
+\begin{equation}
+L_{16} = L_{15} \oplus P\bigl(S(E(R_{15}) \oplus K_{16})\bigr).
+\end{equation}
+If the attacker injects a fault $c$ into $R_{15}$, one obtains
+\begin{equation}
+L'_{16} = L_{15} \oplus P\bigl(S(E(R_{15}\oplus c) \oplus K_{16})\bigr).
+\end{equation}
+One thus obtains a faulty encryption of the message. From equation (2),
+\[
+L'_{16} \oplus L_{15} = P\bigl(S(E(R_{15}\oplus c) \oplus K_{16})\bigr).
+\]
+Since the permutation and the expansion are linear,
+\[
+P^{-1}(L'_{16} \oplus L_{15}) = S(E(R_{15}\oplus c) \oplus K_{16})
+= S(E(R_{15}) \oplus E(c) \oplus K_{16}).
+\]
+From equation (1), $P^{-1}(L_{16} \oplus L_{15}) = S(E(R_{15}) \oplus K_{16})$.
+By the properties of XOR, $L_{15}$ can be eliminated, giving
+\begin{equation}
+P^{-1}(L_{16} \oplus L'_{16})
+= S(E(R_{15}) \oplus K_{16}) \oplus S(E(R_{15}) \oplus E(c) \oplus K_{16}).
+\end{equation}
+
+If the attacker injects a fault into the value $R_{15}$ of the 15th round
+several times and obtains several faulty encryptions of the same plaintext,
+then, using differential analysis, they can recover the DES subkey $K_{16}$
+by analysing the difference between $E(R_{15})\oplus K_{16}$ and
+$E(R_{15})\oplus E(c)\oplus K_{16}$, and the relation between this difference
+and $P^{-1}(L_{16}\oplus L'_{16})$ [2].
+
+Precisely, write $\Delta = P^{-1}(L_{16} \oplus L'_{16})$ for the difference
+produced by the faulty bit. Observe that, on the right-hand side of equation
+(3), if $E(R_{15}) \oplus K_{16} = E(R_{15}) \oplus E(c) \oplus K_{16}$, then
+$\Delta = 0$, i.e.\ there is no difference. The difference is produced by
+$E(c)$ after the S-box operation.
+
+\begin{center}\textit{[Figure 2: How the S-box works. -- Wikipedia]}\end{center}
+
+$c$ is a faulty bit. After expansion ($E(c)$ is 48 bits), $\Delta$ can be cut
+into 8 blocks of 4 bits and $E(c)$ into 8 blocks of 6 bits, to see which
+block of $\Delta$ the faulty bit $c$ affects after expansion [1].
+
+By the construction principle of the S-boxes, changing 1 input bit of an
+S-box modifies at least 2 output bits [4]. For example,
+\[
+c = 00000000000000000000000000000001,
+\]
+\[
+E(c) = \text{`100000000000000000000000000000000000000000000010'},
+\]
+\[
+\Delta = \text{`11110000000000000000000000001010'}.
+\]
+$E(c)$ influences block 1 and block 8, so one studies how the S-boxes $S_1$
+and $S_8$ influence the difference.
+
+Write $(\Delta_i, E(c)_i)$ for the pair where $\Delta_i$ (4 bits) is the
+difference and $E(c)_i$ (6 bits) is the error produced by the faulty bit
+after expansion. In the example there are two pairs,
+$(\text{`1111'}, \text{`100000'})$ and $(\text{`1010'}, \text{`000010'})$.
+
+For each $E(c)_i$, one looks for a pair $(B, B')$ such that
+$B \oplus B' = E(c)_i$ and $S_i(B) \oplus S_i(B') = \Delta_i$. There are
+$2^6$ possibilities for $(B,B')$ satisfying $B \oplus B' = E(c)_i$, and an
+exhaustive search over $2^6$ is needed to find them all. In the example, for
+$E(c)_i = \text{`100000'}$,
+$(B,B') = \{(100000,000000), (110000,010000), \dots\}$. The computation is
+done for all $(B,B')$. Once a pair $(B,B')$ satisfying the conditions has
+been found, $B$ is a possibility for $E(R_{15}) \oplus K_{16}$ (since among
+the 64 possibilities for the pair $(B,B')$, 32 pairs coincide with the
+positions of $B$ and $B'$ swapped, one can equally say that $B$ is a
+possibility for $E(R_{15}) \oplus E(c) \oplus K_{16}$ and $B'$ a possibility
+for $E(R_{15}) \oplus K_{16}$, respectively).
+
+For each S-box $S_i$ one can draw a difference distribution table of the
+S-box [3], whose rows correspond to a pair $(B,B')$ as input and whose
+columns correspond to a value $\Delta_i = S_i(B) \oplus S_i(B')$ as output.
+
+In each S-box $S_i$, several pairs $(B,B')$ satisfying all the
+$(\Delta_i, E(c)_i)$ will be found. What one is looking for is the value of
+$B$ with the highest occurrence. For each block $i$ one can find $K_{16,i}$
+(6 bits); XORing it with $R_{15}$ gives the 48-bit subkey $K_{16}$.
+
+Since the subkey $K_{16}$ is 48 bits, the attacker can then recover the DES
+key $K$ by an exhaustive search over $2^8$ to find the 8 missing bits.
+Alternatively, they can use their knowledge of the last subkey to execute
+the last round (and remove the faults they have already identified), and
+analyse the previous rounds with the same data using the same attack [2].
+
+\section*{Question 2: Application}
+In this question I explain how to recover the subkey $K_{16}$ using Python.
+
+\begin{enumerate}
+\item First I wrote some functions to convert a hexadecimal ciphertext to
+binary, to transform a list into a binary string, the XOR function, a
+function to pad a string to a fixed length, and the permutation function,
+which takes the permutation table and the string to be permuted. I also
+introduced the permutation tables and the S-boxes, to write the expansion,
+permutation and S-box substitution functions.
+
+\begin{center}\textit{[Figure 3: Necessary functions.]}\\
+\textit{[Figure 4: Substitution function localised in each S-box]}\end{center}
+
+Here, the S-box function takes two parameters: the bit string to be
+encrypted (of length 6) and the box number, which locates which S-box the
+substitution is in.
+
+Next, to recover the fault, it suffices to compute $IP(\text{correct
+ciphertext})$ and each $IP(\text{faulty ciphertext})$, and to cut them into
+two halves. XORing each $R'_{16}$ with $R_{16}$ gives the fault. Then one
+applies the permutation $P^{-1}$ to $(L_{16} + L'_{16})$ and the expansion
+to $R'_{15}$ and $R_{15}$, giving a list of the expansions of the faulty
+ciphertexts $E(c)$ and the value of $E(R_{15})$.
+
+\begin{center}\textit{[Figure 5: Lists with the data mentioned in equation
+(3), part I]}\\
+\textit{[Figure 6: Lists with the data mentioned in equation (3), part II]}
+\end{center}
+
+All the known variables are now available, and one can look for the subkey
+$K_{16}$.
+
+I wrote a function \texttt{IN\_OUT(i)}, with $i$ the given block number
+(between 0 and 7, corresponding to the 8 S-boxes $S_i$). When
+$\Delta_i \neq \text{`0000'}$, this function cuts
+$\Delta = P^{-1}(L_{16} + L'_{16})$ into blocks of 6 bits and $E(c)$ into
+blocks of 4 bits, and returns them as a pair $(\Delta_i, E(c)_i)$.
+
+To give all the possible pairs $(B,B')$ such that $B \oplus B' = E(c)_i$, I
+wrote a function \texttt{possibility(char)} which takes a 6-bit $E(c)_i$ as
+input and returns all the possible pairs $(B,B')$ such that
+$B \oplus B' = E(c)_i$, by an exhaustive search over $2^6$. The function
+returns 64 pairs, 32 of which are symmetric.
+
+\begin{center}\textit{[Figure 7: Pairs and the possibilities for each
+$\Delta_i$]}\end{center}
+
+Now I iterate over all the blocks with a loop over $i$. I wrote a function
+\texttt{table} which takes the box number $i$ as input and stores all the
+$B$ in the pairs $(B,B')$ satisfying
+\[
+\begin{cases}
+B \oplus B' = E(c)_i,\\
+S_i(B) \oplus S_i(B') = \Delta_i.
+\end{cases}
+\]
+
+\begin{center}\textit{[Figure 8: Function to find the values of $B$]}\end{center}
+
+\texttt{table(i)} returns a list containing several values of $B$ for each
+S-box. I use the \texttt{count} function of the \texttt{collections}
+library to obtain the value of $B$ occurring most frequently in each block.
+
+Once the value of $B$ (6 bits) has been obtained for all 8 blocks, they can
+be concatenated to obtain a 48-bit ($6 \times 8$) string. XORing it with
+$E(R_{15})$ and converting to hexadecimal gives the subkey $K_{16}$
+(48 bits).
+
+\begin{center}\textit{[Figure 9: Result for $K_{16}$]}\end{center}
+
+\item The subkey is: \texttt{'ac31ed13dc46'}.
+\end{enumerate}
+
+\section*{Question 3: Recovering the complete DES key}
+\begin{enumerate}
+\item The subkey $K_{16}$ is obtained from the key $K$ using the key
+schedule algorithm.
+
+\begin{center}\textit{[Figure 10: DES key schedule scheme. -- Wikipedia]}
+\end{center}
+
+The key schedule algorithm produces 16 subkeys (each of 48 bits) from a key
+$K$ (64 bits), of which 8 bits are parity bits. The permutation $PC1$
+permutes and removes the 8 parity bits. Then $PC1(K)$ is cut into two
+28-bit blocks $C_0$ and $D_0$. To obtain the subkey of each round, $C_0$ and
+$D_0$ are shifted left by 1 or 2 positions according to the shift table,
+then $K_i$ is obtained by $PC2(C_0 + D_0)$, which removes 8 bits to give a
+bit string of length 48.
+
+Since we are in the 16th round, the left and right halves of $K_{16}$ (each
+of length 28) have undergone exactly 28 shifts, hence have returned to their
+original position. The shifts therefore need not be considered, and
+$K = PC1^{-1}(PC2^{-1}(K_{16}))$.
+
+First, one computes the permutation $PC2^{-1}$. The permutation $PC2$
+removes 8 bits of $K$, so zeros must be added in these 8 positions of the
+$PC2^{-1}$ table to obtain 56 bits of output, the 8 added bits to be
+determined later.
+
+\begin{center}\textit{[Figure 11: The $PC2^{-1}$ permutation table.]}\end{center}
+
+Next, I wrote a function \texttt{replace} to replace the bits in these
+positions by a given 8-bit string.
+
+\begin{center}\textit{[Figure 12: Function to replace the 8 missing bits by
+an 8-bit string]}\end{center}
+
+Then one computes $PC1^{-1}$. Since in the DES algorithm the key used is
+64 bits (the parity bits are added), a 0 is added after each 7-bit block in
+the $PC1^{-1}$ permutation table to obtain the 64 bits of $K$, and the
+parity bits are computed after the key has been found. This does not
+influence the result, since in the permutation $PC1$ the parity bits are
+removed.
+
+For the subkey $K_{16}$ found previously, one computes $PC2^{-1}(K_{16})$
+(48 bits to 56 bits). Then, with the \texttt{replace} function, the zero
+positions are replaced by all 256 possibilities, denoted $k_{possible}$.
+Afterwards one applies $PC1^{-1}(k_{possible})$ to obtain 256 possibilities
+for $K$, denoted $K_{test}$. These are the 256 keys to be tested with the
+DES function.\footnote{For the DES function, I used a source found on the
+blog.csdn website.}
+
+\begin{center}\textit{[Figure 14: List with all 256 possibilities for $K$]}\\
+\textit{[Figure 15: Testing all 256 possibilities to find the key $K$]}
+\end{center}
+
+If $DES(\text{plaintext}, K_{test}) = \text{correct ciphertext}$, the
+64-bit key $K$ has been recovered (with the parity bits not yet determined).
+
+Finally, the 8th bit of each block is replaced by the parity bit, giving
+the 64-bit DES key $K$.
+
+\begin{center}\textit{[Figure 16: The key $K$ after adding the parity bits.]}
+\end{center}
+
+\item The key $K$ is: \texttt{'c70d51b9ad51d6ce'}.
+\end{enumerate}
+
+\section*{Question 4: Faults in earlier rounds}
+From Questions 2 and 3, given 32 faulty ciphertexts where the attack is on
+the 15th round, recovering the subkey $K_{16}$ required an exhaustive search
+over $2^6$ on all 8 blocks, and recovering the key $K$ an exhaustive search
+over $2^8$. The complexity is $3 \times 2^{10}$ for the 15th round.
+
+Suppose now that the attacker is able to inject a fault into the output
+value $R_{14}$ of the 14th round and produce 32 faulty ciphertexts. If one
+knows the position where the faulty bit is added, the same idea as before
+can be used to find the key. From the Feistel scheme,
+\[
+\begin{cases}
+L_{16} = L_{15} \oplus P(S(E(R_{15}) \oplus K_{16})), & R_{16} = R_{15},\\
+R_{15} = L_{14} \oplus P(S(E(R_{14}) \oplus K_{15})), & L_{15} = R_{14}.
+\end{cases}
+\]
+Adding a faulty bit into $R_{14}$ (denoted $R''_{14}$) gives an error model
+\[
+\begin{cases}
+L''_{16} = L''_{15} \oplus P(S(E(R''_{15}) \oplus K_{16})), &
+R''_{16} = R''_{15},\\
+R''_{15} = L_{14} \oplus P(S(E(R''_{14}) \oplus K_{15})), &
+L''_{15} = R''_{14}.
+\end{cases}
+\]
+Since $L_{16}$, $R_{15}$, $L''_{16}$ and $R''_{15}$ can be obtained by
+computing the inverse of the initial permutation of the correct and faulty
+ciphertexts, one has
+\[
+\begin{cases}
+P^{-1}(L''_{16} \oplus R''_{14})
+= S\bigl(E(L_{14} \oplus P(S(E(R''_{14}) \oplus K_{15}))) \oplus K_{16}\bigr),\\
+P^{-1}(L_{16} \oplus R_{14})
+= S\bigl(E(L_{14} \oplus P(S(E(R_{14}) \oplus K_{15}))) \oplus K_{16}\bigr),
+\end{cases}
+\]
+which implies
+\[
+P^{-1}(L''_{16} \oplus R''_{14} \oplus L_{16} \oplus R_{14})
+= S\bigl(E(L_{14} \oplus P(S(E(R''_{14}) \oplus K_{15})))\bigr)
+\oplus S\bigl(E(L_{14} \oplus P(S(E(R_{14}) \oplus K_{15})))\bigr).
+\]
+To recover $K_{15}$, the idea is to find a pair $(B,B')$ such that
+\[
+\begin{cases}
+B \oplus B' = E(L_{14} \oplus P(S(E(R''_{14}) \oplus K_{15})))
+\oplus E(L_{14} \oplus P(S(E(R_{14}) \oplus K_{15}))),\\
+S(B) \oplus S(B') = P^{-1}(L''_{16} \oplus R''_{14} \oplus L_{16} \oplus R_{14}).
+\end{cases}
+\]
+Here, if one knows at which position the faulty bit is added, one knows
+$R''_{14} \oplus R_{14}$, so
+$P^{-1}(L''_{16} \oplus R''_{14} \oplus L_{16} \oplus R_{14})$ is known.
+After simplification,
+\[
+E^{-1}P^{-1}(B \oplus B') = S(E(R''_{14}) \oplus K_{15})
+\oplus S(E(R_{14}) \oplus K_{15}).
+\]
+It then suffices to find a pair $(C,C')$ such that
+\[
+\begin{cases}
+C \oplus C' = E(R''_{14}) \oplus E(R_{14}) = E(R''_{14} \oplus R_{14}),\\
+S(C) \oplus S(C') = S(E(R''_{14}) \oplus K_{15})
+\oplus S(E(R_{14}) \oplus K_{15}) = E^{-1}P^{-1}(B \oplus B').
+\end{cases}
+\]
+Here $E(R''_{14} \oplus R_{14})$ is known, giving a new system
+\begin{equation}
+\begin{cases}
+C \oplus C' = E(R''_{14} \oplus R_{14}),\\
+E(P(S(C) \oplus S(C'))) = B \oplus B',\\
+S(B) \oplus S(B') = P^{-1}(L''_{16} \oplus R''_{14} \oplus L_{16} \oplus R_{14}).
+\end{cases}
+\end{equation}
+That is, one must find a pair $(C,C')$ such that
+$C \oplus C' = E(R''_{14} \oplus R_{14})$. Then, for all possibilities of
+$(C,C')$, one computes $E(P(S(C) \oplus S(C')))$. For each value of
+$E(P(S(C) \oplus S(C')))$, one looks for a pair $(B,B')$ such that
+$B \oplus B' = E(P(S(C) \oplus S(C')))$ and
+$S(B) \oplus S(B') = P^{-1}(L''_{16} \oplus R''_{14} \oplus L_{16} \oplus R_{14})$.
+
+For each block there are $2^6$ possibilities for $(C,C')$, hence $2^6$
+values of $E(P(S(C) \oplus S(C')))$. For each value of
+$E(P(S(C) \oplus S(C')))$ there are $2^6$ possibilities for $(B,B')$
+satisfying $B \oplus B' = E(P(S(C) \oplus S(C')))$, and all $(B,B')$ such
+that $S(B) \oplus S(B') = P^{-1}(L''_{16} \oplus R''_{14} \oplus L_{16}
+\oplus R_{14})$ must be tested. The complexity therefore doubles: recovering
+$K_{15}$ (attack on the 14th round) costs $3 \times 2^{20}$.
+
+The complexity of the attack on the 13th round is $3 \times 2^{40}$.
+
+The complexity of the attack on the 12th round is $3 \times 2^{80}$.
+
+The attack can be carried out up to the 13th round.
+
+\section*{Question 5: Countermeasures}
+\begin{enumerate}
+\item A direct method is to encrypt the same message twice and check whether
+the results are identical. Another similar method is to verify the integrity
+of an encryption by a decryption, and vice versa [1]. The computation time
+is therefore doubled by this method.
+
+\item Build a new S-box from the key $K$. The principle of the fault
+injection attack is based on the composition of the S-box. One idea is to
+change the composition of the S-box. But if the S-boxes depend on the key
+and are chosen by a cryptographically strong method, then differential
+cryptanalysis is much more difficult. However, randomly generated S-boxes
+have very bad differential and linear characteristics, even if they are
+secret [5].
+
+\begin{center}\textit{[Figure 17: A method for composing a new S-box from
+the key $K$. -- [6]]}\end{center}
+
+\item Protection against physical attacks:
+\begin{itemize}
+\item Optical detectors (laser faults).
+\item Smoothing (PLL for the clock, capacitors for the power supply).
+\item Active shield protection (micro-probing, opening) [7].
+\end{itemize}
+\end{enumerate}
+
+\section*{References}
+\begin{enumerate}
+\item Matthieu Rivain, \textit{Differential Fault Analysis on DES Middle
+Rounds}, Oberthur Technologies \& University of Luxembourg.
+\item Eli Biham, Adi Shamir, \textit{Differential Fault Analysis of Secret
+Key Cryptosystems}.
+\item Eli Biham, Adi Shamir, \textit{Differential Cryptanalysis of the Data
+Encryption Standard}, December 7, 2009.
+\item E.~F. Brickell, J.~H. Moore, M.~R. Purtill, \textit{Structure in the
+S-Boxes of the DES}, Lecture Notes in Computer Science, Advances in
+Cryptology, proceedings of CRYPTO'86, pp.~3--7, 1986.
+\item Bruce Schneier, \textit{Applied Cryptography: Protocols, Algorithms,
+and Source Code in C}.
+\item Eli Biham, Alex Biryukov, \textit{How to strengthen DES using existing
+hardware}.
+\item B.~G\'erard, \textit{Attaques par canaux auxiliaires -- Panel des
+attaques physiques}.
+\end{enumerate}
+\end{document}
