@@ -1,7 +1,6 @@
 # Differential Fault Analysis of DES (2022.03)
 
-M1 coursework project in Secure Computation (*Projet Calcul Sécurisé*),
-Master MINT, Université Paris-Saclay.
+M1 Applied Algebra coursework project, Université Paris-Saclay.
 
 **Problem.** The attacker can inject a single-bit fault into the output
 $R_{15}$ of the 15th round of a DES encryption. Given the plaintext, the
